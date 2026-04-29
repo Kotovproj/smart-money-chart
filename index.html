@@ -292,6 +292,16 @@
       const REVERSAL_CONFIRMATION_BARS = 2;
       const ZIGZAG_RANGE_LOOKBACK = 140;
       const ZIGZAG_RANGE_MULTIPLIER = 5;
+      const ACCUMULATION_RANGE_MULTIPLIER = 4.8;
+      const ACCUMULATION_MAX_ZONES = 5;
+      const ACCUMULATION_WINDOW_BARS = {
+        "1m": 34,
+        "5m": 30,
+        "15m": 24,
+        "1h": 20,
+        "4h": 16,
+        "1d": 12,
+      };
       const ZIGZAG_MIN_MOVE_PERCENT = {
         "1m": 0.003,
         "5m": 0.005,
@@ -521,6 +531,24 @@
         return count > 0 ? total / count : 0;
       }
 
+      function getVisibleIndexRange(buffer = 0) {
+        if (allCandles.length === 0) return null;
+
+        const range = chart.timeScale().getVisibleLogicalRange();
+        if (!range) {
+          return {
+            from: Math.max(0, allCandles.length - 220 - buffer),
+            to: allCandles.length - 1,
+          };
+        }
+
+        const from = Math.max(0, Math.floor(range.from) - buffer);
+        const to = Math.min(allCandles.length - 1, Math.ceil(range.to) + buffer);
+        if (to < from) return null;
+
+        return { from, to };
+      }
+
       function getZigZagThreshold(price, averageRange) {
         const percent = ZIGZAG_MIN_MOVE_PERCENT[activeInterval] || ZIGZAG_MIN_MOVE_PERCENT["1h"];
         return Math.max(price * percent, averageRange * ZIGZAG_RANGE_MULTIPLIER);
@@ -610,23 +638,62 @@
         return pivots;
       }
 
-      function getSwingPoints() {
+      function getAnnotatedPivots() {
+        let highCount = 0;
+        let lowCount = 0;
+        let lastHigh = null;
+        let lastLow = null;
+        let trend = null;
+
+        return getConfirmedZigZagPivots().map((pivot) => {
+          const trendBefore = trend;
+          let structure = "";
+
+          if (pivot.type === "high") {
+            highCount += 1;
+            structure = lastHigh === null || pivot.price >= lastHigh ? "HH" : "LH";
+            lastHigh = pivot.price;
+
+            if (structure === "HH") {
+              trend = "up";
+            } else if (structure === "LH" && trend === "down") {
+              trend = "down";
+            }
+
+            return {
+              ...pivot,
+              label: `H${highCount}`,
+              structure,
+              trend,
+              trendBefore,
+            };
+          }
+
+          lowCount += 1;
+          structure = lastLow === null || pivot.price >= lastLow ? "HL" : "LL";
+          lastLow = pivot.price;
+
+          if (structure === "LL") {
+            trend = "down";
+          } else if (structure === "HL" && trend === "up") {
+            trend = "up";
+          }
+
+          return {
+            ...pivot,
+            label: `L${lowCount}`,
+            structure,
+            trend,
+            trendBefore,
+          };
+        });
+      }
+
+      function getStructurePoints() {
         const range = getMarkerIndexRange();
         if (!range) return [];
 
-        let highCount = 0;
-        let lowCount = 0;
-
-        return getConfirmedZigZagPivots()
-          .map((pivot) => {
-            if (pivot.type === "high") {
-              highCount += 1;
-              return { ...pivot, label: `H${highCount}` };
-            }
-
-            lowCount += 1;
-            return { ...pivot, label: `L${lowCount}` };
-          })
+        return getAnnotatedPivots()
           .filter((pivot, index, pivots) => {
             const previous = pivots[index - 1];
             const next = pivots[index + 1];
@@ -665,6 +732,155 @@
         structureContext.shadowBlur = 0;
       }
 
+      function drawStructureLevel(point, nextPoint, width) {
+        if (point.type !== "high") return;
+
+        const lineEnd = nextPoint ? Math.min(nextPoint.x, point.x + 180) : point.x + 150;
+        const fromX = Math.max(0, point.x - 4);
+        const toX = Math.min(width, lineEnd);
+
+        if (toX - fromX < 26) return;
+
+        const isDownContext = point.structure === "LH" || point.trend === "down";
+        structureContext.save();
+        structureContext.beginPath();
+        structureContext.setLineDash([5, 5]);
+        structureContext.moveTo(fromX, point.y);
+        structureContext.lineTo(toX, point.y);
+        structureContext.lineWidth = 1.5;
+        structureContext.strokeStyle = isDownContext ? "rgba(255, 65, 74, 0.82)" : "rgba(103, 240, 95, 0.82)";
+        structureContext.stroke();
+        structureContext.restore();
+      }
+
+      function drawTextWithStroke(text, x, y, color, size = 13, align = "center") {
+        structureContext.font = `700 ${size}px Inter, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif`;
+        structureContext.textAlign = align;
+        structureContext.textBaseline = "middle";
+        structureContext.lineWidth = 3;
+        structureContext.strokeStyle = "rgba(6, 9, 14, 0.86)";
+        structureContext.strokeText(text, x, y);
+        structureContext.fillStyle = color;
+        structureContext.fillText(text, x, y);
+      }
+
+      function drawCorrectionLabel(from, to, width, height) {
+        const segmentTrend = to.trendBefore || from.trend || to.trend;
+        const isUpMove = to.price >= from.price;
+        const isCorrection =
+          segmentTrend === "up" && !isUpMove ||
+          segmentTrend === "down" && isUpMove;
+
+        if (!isCorrection) return;
+
+        const x = (from.x + to.x) / 2;
+        const y = (from.y + to.y) / 2 - 12;
+
+        if (x < 20 || x > width - 20 || y < 20 || y > height - 20) return;
+
+        drawTextWithStroke("Коррекция", x, y, "#ff4d5f", 11);
+      }
+
+      function drawTrendLabel(points, width, height) {
+        const visibleTrendPoints = points.filter((point) => point.x >= 0 && point.x <= width);
+        if (visibleTrendPoints.length < 4) return;
+
+        const lastPoint = visibleTrendPoints[visibleTrendPoints.length - 1];
+        const trend = lastPoint.trend;
+        if (!trend) return;
+
+        const x = Math.min(width - 170, Math.max(170, lastPoint.x - 110));
+        const y = trend === "up" ? height * 0.72 : height * 0.18;
+        const label = trend === "up" ? "Восходящий тренд" : "Нисходящий тренд";
+        const color = trend === "up" ? "#67f05f" : "#ff414a";
+
+        drawTextWithStroke(label, x, y, color, 14);
+      }
+
+      function findAccumulationZones() {
+        const range = getVisibleIndexRange(40);
+        if (!range) return [];
+
+        const windowSize = ACCUMULATION_WINDOW_BARS[activeInterval] || ACCUMULATION_WINDOW_BARS["1h"];
+        const endIndex = Math.min(allCandles.length - 1, range.to);
+        if (endIndex - range.from < windowSize) return [];
+
+        const averageRange = getAverageRange(endIndex);
+        const zones = [];
+        let index = range.from;
+
+        while (index + windowSize <= endIndex) {
+          let high = -Infinity;
+          let low = Infinity;
+
+          for (let cursor = index; cursor < index + windowSize; cursor += 1) {
+            high = Math.max(high, allCandles[cursor].high);
+            low = Math.min(low, allCandles[cursor].low);
+          }
+
+          const midpoint = (high + low) / 2;
+          const maxRange = Math.max(
+            averageRange * ACCUMULATION_RANGE_MULTIPLIER,
+            midpoint * (ZIGZAG_MIN_MOVE_PERCENT[activeInterval] || ZIGZAG_MIN_MOVE_PERCENT["1h"]) * 0.7
+          );
+
+          if (high - low <= maxRange) {
+            let end = index + windowSize - 1;
+
+            while (end + 1 <= endIndex) {
+              const nextHigh = Math.max(high, allCandles[end + 1].high);
+              const nextLow = Math.min(low, allCandles[end + 1].low);
+
+              if (nextHigh - nextLow > maxRange) break;
+
+              high = nextHigh;
+              low = nextLow;
+              end += 1;
+            }
+
+            zones.push({ from: index, to: end, high, low });
+            index = end + Math.max(2, Math.floor(windowSize / 3));
+          } else {
+            index += Math.max(1, Math.floor(windowSize / 4));
+          }
+        }
+
+        return zones
+          .filter((zone) => zone.to - zone.from + 1 >= windowSize)
+          .slice(-ACCUMULATION_MAX_ZONES);
+      }
+
+      function drawAccumulationZones(width, height) {
+        const zones = findAccumulationZones();
+
+        zones.forEach((zone) => {
+          const fromX = chart.timeScale().timeToCoordinate(allCandles[zone.from].time);
+          const toX = chart.timeScale().timeToCoordinate(allCandles[zone.to].time);
+          const highY = candleSeries.priceToCoordinate(zone.high);
+          const lowY = candleSeries.priceToCoordinate(zone.low);
+
+          if (fromX === null || toX === null || highY === null || lowY === null) return;
+
+          const x = Math.max(0, fromX);
+          const w = Math.min(width, toX) - x;
+          const y = Math.max(0, highY);
+          const h = Math.min(height, lowY) - y;
+
+          if (w < 45 || h < 10) return;
+
+          structureContext.save();
+          structureContext.fillStyle = "rgba(45, 125, 255, 0.055)";
+          structureContext.strokeStyle = "rgba(45, 125, 255, 0.34)";
+          structureContext.setLineDash([4, 4]);
+          structureContext.lineWidth = 1;
+          structureContext.fillRect(x, y, w, h);
+          structureContext.strokeRect(x, y, w, h);
+          structureContext.restore();
+
+          drawTextWithStroke("Накопление", x + w / 2, Math.max(18, y - 12), "#7ab2ff", 11);
+        });
+      }
+
       function drawPivot(point) {
         const isHigh = point.type === "high";
         const dotColor = isHigh ? "#ff414a" : "#2d9cff";
@@ -678,14 +894,7 @@
         structureContext.fill();
         structureContext.shadowBlur = 0;
 
-        structureContext.font = "700 13px Inter, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-        structureContext.textAlign = "center";
-        structureContext.textBaseline = "middle";
-        structureContext.lineWidth = 3;
-        structureContext.strokeStyle = "rgba(6, 9, 14, 0.86)";
-        structureContext.strokeText(point.label, point.x, labelY);
-        structureContext.fillStyle = isHigh ? "#ff4d5f" : "#2d9cff";
-        structureContext.fillText(point.label, point.x, labelY);
+        drawTextWithStroke(point.label, point.x, labelY, isHigh ? "#ff4d5f" : "#2d9cff", 13);
       }
 
       function updateHighLowMarkup() {
@@ -693,11 +902,17 @@
         const height = chartElement.clientHeight;
         clearHighLowMarkup();
 
-        const points = getSwingPoints()
+        drawAccumulationZones(width, height);
+
+        const points = getStructurePoints()
           .map(pivotToPoint)
           .filter(Boolean);
 
         if (points.length === 0) return;
+
+        points.forEach((point, index) => {
+          drawStructureLevel(point, points[index + 1], width);
+        });
 
         for (let index = 1; index < points.length; index += 1) {
           const from = points[index - 1];
@@ -707,8 +922,11 @@
 
           if (maxX >= -40 && minX <= width + 40) {
             drawStructureLine(from, to);
+            drawCorrectionLabel(from, to, width, height);
           }
         }
+
+        drawTrendLabel(points, width, height);
 
         points.forEach((point) => {
           if (point.x >= -20 && point.x <= width + 20 && point.y >= -20 && point.y <= height + 20) {
