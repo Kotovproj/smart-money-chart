@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>BTC/USDT Live Chart</title>
+  <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f16;
+      --panel: #111722;
+      --panel-strong: #151d2a;
+      --text: #d8dee9;
+      --muted: #7d8aa0;
+      --grid: rgba(110, 124, 150, 0.12);
+      --border: rgba(125, 138, 160, 0.18);
+      --green: #00c076;
+      --red: #ff4d5f;
+      --accent: #2d7dff;
+      --warning: #f5b748;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family:
+        Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+    }
+
+    body {
+      min-width: 320px;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      width: 100vw;
+      height: 100vh;
+      background: linear-gradient(180deg, #0d121b 0%, #080b10 100%);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      min-height: 58px;
+      padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+      border-bottom: 1px solid var(--border);
+      background: rgba(12, 17, 25, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      z-index: 2;
+    }
+
+    .market {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+      white-space: nowrap;
+    }
+
+    .symbol {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+
+    .last-price {
+      min-width: 96px;
+      color: var(--green);
+      font-variant-numeric: tabular-nums;
+      font-size: 15px;
+      font-weight: 650;
+    }
+
+    .last-price.down {
+      color: var(--red);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .timeframe {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 650;
+      line-height: 1;
+      min-width: 42px;
+      padding: 9px 10px;
+      transition:
+        background 140ms ease,
+        border-color 140ms ease,
+        color 140ms ease;
+    }
+
+    .timeframe:hover {
+      color: var(--text);
+      background: rgba(125, 138, 160, 0.10);
+    }
+
+    .timeframe.active {
+      color: #f2f6ff;
+      background: rgba(45, 125, 255, 0.18);
+      border-color: rgba(45, 125, 255, 0.42);
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      min-width: 138px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--warning);
+      box-shadow: 0 0 0 4px rgba(245, 183, 72, 0.10);
+    }
+
+    .status.connected .dot {
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(0, 192, 118, 0.10);
+    }
+
+    .status.error .dot {
+      background: var(--red);
+      box-shadow: 0 0 0 4px rgba(255, 77, 95, 0.10);
+    }
+
+    .chart-wrap {
+      position: relative;
+      min-height: 0;
+    }
+
+    #chart {
+      width: 100%;
+      height: 100%;
+    }
+
+    #structureOverlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .loader {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+      background: rgba(8, 11, 16, 0.20);
+      opacity: 0;
+      transition: opacity 120ms ease;
+      z-index: 2;
+    }
+
+    .loader.visible {
+      opacity: 1;
+    }
+
+    .attribution {
+      position: absolute;
+      left: max(12px, env(safe-area-inset-left));
+      bottom: max(8px, env(safe-area-inset-bottom));
+      color: rgba(125, 138, 160, 0.56);
+      font-size: 11px;
+      text-decoration: none;
+      z-index: 3;
+    }
+
+    @media (max-width: 720px) {
+      .toolbar {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+          "market status"
+          "controls controls";
+        gap: 10px;
+        padding-bottom: 10px;
+      }
+
+      .market {
+        grid-area: market;
+      }
+
+      .controls {
+        grid-area: controls;
+        justify-content: flex-start;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+      }
+
+      .controls::-webkit-scrollbar {
+        display: none;
+      }
+
+      .status {
+        grid-area: status;
+        min-width: auto;
+      }
+
+      .timeframe {
+        flex: 0 0 auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="toolbar" id="toolbar">
+      <div class="market" aria-label="Market">
+        <div class="symbol">BTC/USDT</div>
+        <div class="last-price" id="lastPrice">--</div>
+      </div>
+
+      <nav class="controls" aria-label="Timeframes">
+        <button class="timeframe active" type="button" data-interval="1m">1m</button>
+        <button class="timeframe" type="button" data-interval="5m">5m</button>
+        <button class="timeframe" type="button" data-interval="15m">15m</button>
+        <button class="timeframe" type="button" data-interval="1h">1h</button>
+        <button class="timeframe" type="button" data-interval="4h">4h</button>
+        <button class="timeframe" type="button" data-interval="1d">1d</button>
+      </nav>
+
+      <div class="status" id="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="statusText">Loading</span>
+      </div>
+    </header>
+
+    <section class="chart-wrap">
+      <div id="chart"></div>
+      <canvas id="structureOverlay" aria-hidden="true"></canvas>
+      <div class="loader visible" id="loader">Loading candles...</div>
+      <a class="attribution" href="https://www.tradingview.com/" target="_blank" rel="noopener">
+        Charts by TradingView
+      </a>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const SYMBOL = "BTCUSDT";
+      const STREAM_SYMBOL = SYMBOL.toLowerCase();
+      const DEFAULT_INTERVAL = "1m";
+      const INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"];
+      const HISTORY_LIMIT = 1000;
+      const LOAD_MORE_THRESHOLD = 80;
+      const MARKER_RANGE_BUFFER = 120;
+      const REVERSAL_CONFIRMATION_BARS = 2;
+      const ZIGZAG_RANGE_LOOKBACK = 140;
+      const ZIGZAG_RANGE_MULTIPLIER = 5;
+      const ZIGZAG_MIN_MOVE_PERCENT = {
+        "1m": 0.003,
+        "5m": 0.005,
+        "15m": 0.008,
+        "1h": 0.014,
+        "4h": 0.024,
+        "1d": 0.04,
+      };
+      const REST_ENDPOINT = "https://api.binance.com/api/v3/klines";
+      const WS_ENDPOINT = "wss://stream.binance.com:9443/ws";
+
+      const chartElement = document.getElementById("chart");
+      const structureOverlay = document.getElementById("structureOverlay");
+      const structureContext = structureOverlay.getContext("2d");
+      const toolbarElement = document.getElementById("toolbar");
+      const loaderElement = document.getElementById("loader");
+      const statusElement = document.getElementById("status");
+      const statusTextElement = document.getElementById("statusText");
+      const lastPriceElement = document.getElementById("lastPrice");
+      const timeframeButtons = Array.from(document.querySelectorAll(".timeframe"));
+
+      let chart;
+      let candleSeries;
+      let socket = null;
+      let reconnectTimer = null;
+      let activeInterval = DEFAULT_INTERVAL;
+      let requestId = 0;
+      let abortController = null;
+      let allCandles = [];
+      let isLoadingMore = false;
+      let reachedHistoryStart = false;
+      let structureFrame = null;
+      let lastClose = null;
+      let intentionalSocketClose = false;
+      let isSocketConnected = false;
+
+      function createChartInstance() {
+        chart = LightweightCharts.createChart(chartElement, {
+          width: chartElement.clientWidth,
+          height: chartElement.clientHeight,
+          layout: {
+            background: { type: "solid", color: "#0b0f16" },
+            textColor: "#9aa4b5",
+            fontFamily: "Inter, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+          },
+          grid: {
+            vertLines: { color: "rgba(110, 124, 150, 0.12)" },
+            horzLines: { color: "rgba(110, 124, 150, 0.12)" },
+          },
+          crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal,
+            vertLine: {
+              color: "rgba(216, 222, 233, 0.32)",
+              labelBackgroundColor: "#151d2a",
+            },
+            horzLine: {
+              color: "rgba(216, 222, 233, 0.32)",
+              labelBackgroundColor: "#151d2a",
+            },
+          },
+          rightPriceScale: {
+            borderColor: "rgba(125, 138, 160, 0.18)",
+            scaleMargins: {
+              top: 0.08,
+              bottom: 0.08,
+            },
+          },
+          timeScale: {
+            borderColor: "rgba(125, 138, 160, 0.18)",
+            timeVisible: true,
+            secondsVisible: false,
+            rightOffset: 10,
+            barSpacing: 8,
+            fixLeftEdge: false,
+            fixRightEdge: false,
+          },
+          handleScroll: {
+            mouseWheel: true,
+            pressedMouseMove: true,
+            horzTouchDrag: true,
+            vertTouchDrag: true,
+          },
+          handleScale: {
+            axisPressedMouseMove: true,
+            mouseWheel: true,
+            pinch: true,
+          },
+          localization: {
+            priceFormatter: (price) => Number(price).toLocaleString("en-US", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            }),
+          },
+        });
+
+        candleSeries = createCandlestickSeries();
+        chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+      }
+
+      function createCandlestickSeries() {
+        const options = {
+          upColor: "#00c076",
+          downColor: "#ff4d5f",
+          borderUpColor: "#00c076",
+          borderDownColor: "#ff4d5f",
+          wickUpColor: "#00c076",
+          wickDownColor: "#ff4d5f",
+          priceLineVisible: true,
+          lastValueVisible: true,
+        };
+
+        if (typeof chart.addSeries === "function" && LightweightCharts.CandlestickSeries) {
+          return chart.addSeries(LightweightCharts.CandlestickSeries, options);
+        }
+
+        return chart.addCandlestickSeries(options);
+      }
+
+      function setStatus(text, mode) {
+        statusTextElement.textContent = text;
+        statusElement.classList.toggle("connected", mode === "connected");
+        statusElement.classList.toggle("error", mode === "error");
+      }
+
+      function setLoading(isLoading) {
+        loaderElement.classList.toggle("visible", isLoading);
+      }
+
+      function setActiveButton(interval) {
+        timeframeButtons.forEach((button) => {
+          button.classList.toggle("active", button.dataset.interval === interval);
+        });
+      }
+
+      function formatPrice(price) {
+        return Number(price).toLocaleString("en-US", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      }
+
+      function updateLastPrice(close) {
+        const numericClose = Number(close);
+        if (!Number.isFinite(numericClose)) return;
+
+        lastPriceElement.textContent = formatPrice(numericClose);
+        lastPriceElement.classList.toggle("down", lastClose !== null && numericClose < lastClose);
+        lastClose = numericClose;
+      }
+
+      function mapRestCandle(kline) {
+        return {
+          time: Math.floor(kline[0] / 1000),
+          open: Number(kline[1]),
+          high: Number(kline[2]),
+          low: Number(kline[3]),
+          close: Number(kline[4]),
+        };
+      }
+
+      function mapSocketCandle(kline) {
+        return {
+          time: Math.floor(kline.t / 1000),
+          open: Number(kline.o),
+          high: Number(kline.h),
+          low: Number(kline.l),
+          close: Number(kline.c),
+        };
+      }
+
+      function clearHighLowMarkup() {
+        const ratio = window.devicePixelRatio || 1;
+        structureContext.setTransform(1, 0, 0, 1, 0, 0);
+        structureContext.clearRect(0, 0, structureOverlay.width, structureOverlay.height);
+        structureContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+      }
+
+      function scheduleHighLowMarkupUpdate() {
+        if (structureFrame !== null) return;
+
+        structureFrame = window.requestAnimationFrame(() => {
+          structureFrame = null;
+          updateHighLowMarkup();
+        });
+      }
+
+      function resizeStructureOverlay() {
+        const width = chartElement.clientWidth;
+        const height = chartElement.clientHeight;
+        const ratio = window.devicePixelRatio || 1;
+
+        structureOverlay.style.width = `${width}px`;
+        structureOverlay.style.height = `${height}px`;
+        structureOverlay.width = Math.max(1, Math.floor(width * ratio));
+        structureOverlay.height = Math.max(1, Math.floor(height * ratio));
+        structureContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+      }
+
+      function getMarkerIndexRange() {
+        if (allCandles.length === 0) return null;
+
+        const range = chart.timeScale().getVisibleLogicalRange();
+        if (!range) {
+          return {
+            from: Math.max(0, allCandles.length - 220),
+            to: allCandles.length - 1,
+          };
+        }
+
+        const from = Math.max(0, Math.floor(range.from) - MARKER_RANGE_BUFFER);
+        const to = Math.min(allCandles.length - 1, Math.ceil(range.to) + MARKER_RANGE_BUFFER);
+        if (to < from) return null;
+
+        return { from, to };
+      }
+
+      function getAverageRange(endIndex) {
+        const start = Math.max(0, endIndex - ZIGZAG_RANGE_LOOKBACK + 1);
+        let total = 0;
+        let count = 0;
+
+        for (let index = start; index <= endIndex; index += 1) {
+          total += allCandles[index].high - allCandles[index].low;
+          count += 1;
+        }
+
+        return count > 0 ? total / count : 0;
+      }
+
+      function getZigZagThreshold(price, averageRange) {
+        const percent = ZIGZAG_MIN_MOVE_PERCENT[activeInterval] || ZIGZAG_MIN_MOVE_PERCENT["1h"];
+        return Math.max(price * percent, averageRange * ZIGZAG_RANGE_MULTIPLIER);
+      }
+
+      function makePivot(type, index, price) {
+        return {
+          type,
+          index,
+          time: allCandles[index].time,
+          price,
+        };
+      }
+
+      function getConfirmedZigZagPivots() {
+        const end = allCandles.length - 1 - REVERSAL_CONFIRMATION_BARS;
+        if (end < 2) return [];
+
+        const averageRange = getAverageRange(end);
+        const pivots = [];
+        let direction = 0;
+        let candidateHigh = makePivot("high", 0, allCandles[0].high);
+        let candidateLow = makePivot("low", 0, allCandles[0].low);
+
+        for (let index = 1; index <= end; index += 1) {
+          const candle = allCandles[index];
+
+          if (direction === 0) {
+            if (candle.high >= candidateHigh.price) {
+              candidateHigh = makePivot("high", index, candle.high);
+            }
+
+            if (candle.low <= candidateLow.price) {
+              candidateLow = makePivot("low", index, candle.low);
+            }
+
+            const initialMove = candidateHigh.price - candidateLow.price;
+            const midpoint = (candidateHigh.price + candidateLow.price) / 2;
+            if (initialMove < getZigZagThreshold(midpoint, averageRange)) {
+              continue;
+            }
+
+            if (candidateLow.index < candidateHigh.index) {
+              pivots.push(candidateLow);
+              direction = 1;
+            } else {
+              pivots.push(candidateHigh);
+              direction = -1;
+            }
+
+            continue;
+          }
+
+          if (direction === 1) {
+            if (candle.high >= candidateHigh.price) {
+              candidateHigh = makePivot("high", index, candle.high);
+            }
+
+            const reversalMove = candidateHigh.price - candle.low;
+            if (
+              index > candidateHigh.index &&
+              reversalMove >= getZigZagThreshold(candidateHigh.price, averageRange)
+            ) {
+              pivots.push(candidateHigh);
+              direction = -1;
+              candidateLow = makePivot("low", index, candle.low);
+            }
+
+            continue;
+          }
+
+          if (candle.low <= candidateLow.price) {
+            candidateLow = makePivot("low", index, candle.low);
+          }
+
+          const reversalMove = candle.high - candidateLow.price;
+          if (
+            index > candidateLow.index &&
+            reversalMove >= getZigZagThreshold(candidateLow.price, averageRange)
+          ) {
+            pivots.push(candidateLow);
+            direction = 1;
+            candidateHigh = makePivot("high", index, candle.high);
+          }
+        }
+
+        return pivots;
+      }
+
+      function getSwingPoints() {
+        const range = getMarkerIndexRange();
+        if (!range) return [];
+
+        let highCount = 0;
+        let lowCount = 0;
+
+        return getConfirmedZigZagPivots()
+          .map((pivot) => {
+            if (pivot.type === "high") {
+              highCount += 1;
+              return { ...pivot, label: `H${highCount}` };
+            }
+
+            lowCount += 1;
+            return { ...pivot, label: `L${lowCount}` };
+          })
+          .filter((pivot, index, pivots) => {
+            const previous = pivots[index - 1];
+            const next = pivots[index + 1];
+
+            return (
+              pivot.index >= range.from && pivot.index <= range.to ||
+              previous && pivot.index >= range.from && previous.index <= range.to ||
+              next && pivot.index <= range.to && next.index >= range.from
+            );
+          });
+      }
+
+      function pivotToPoint(pivot) {
+        const x = chart.timeScale().timeToCoordinate(pivot.time);
+        const y = candleSeries.priceToCoordinate(pivot.price);
+
+        if (x === null || y === null) return null;
+
+        return {
+          ...pivot,
+          x,
+          y,
+        };
+      }
+
+      function drawStructureLine(from, to) {
+        const isUpMove = to.price >= from.price;
+        structureContext.beginPath();
+        structureContext.moveTo(from.x, from.y);
+        structureContext.lineTo(to.x, to.y);
+        structureContext.lineWidth = 2.25;
+        structureContext.strokeStyle = isUpMove ? "#67f05f" : "#ff414a";
+        structureContext.shadowColor = isUpMove ? "rgba(103, 240, 95, 0.35)" : "rgba(255, 65, 74, 0.35)";
+        structureContext.shadowBlur = 6;
+        structureContext.stroke();
+        structureContext.shadowBlur = 0;
+      }
+
+      function drawPivot(point) {
+        const isHigh = point.type === "high";
+        const dotColor = isHigh ? "#ff414a" : "#2d9cff";
+        const labelY = isHigh ? point.y - 13 : point.y + 24;
+
+        structureContext.beginPath();
+        structureContext.arc(point.x, point.y, 3.7, 0, Math.PI * 2);
+        structureContext.fillStyle = dotColor;
+        structureContext.shadowColor = dotColor;
+        structureContext.shadowBlur = 7;
+        structureContext.fill();
+        structureContext.shadowBlur = 0;
+
+        structureContext.font = "700 13px Inter, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+        structureContext.textAlign = "center";
+        structureContext.textBaseline = "middle";
+        structureContext.lineWidth = 3;
+        structureContext.strokeStyle = "rgba(6, 9, 14, 0.86)";
+        structureContext.strokeText(point.label, point.x, labelY);
+        structureContext.fillStyle = isHigh ? "#ff4d5f" : "#2d9cff";
+        structureContext.fillText(point.label, point.x, labelY);
+      }
+
+      function updateHighLowMarkup() {
+        const width = chartElement.clientWidth;
+        const height = chartElement.clientHeight;
+        clearHighLowMarkup();
+
+        const points = getSwingPoints()
+          .map(pivotToPoint)
+          .filter(Boolean);
+
+        if (points.length === 0) return;
+
+        for (let index = 1; index < points.length; index += 1) {
+          const from = points[index - 1];
+          const to = points[index];
+          const minX = Math.min(from.x, to.x);
+          const maxX = Math.max(from.x, to.x);
+
+          if (maxX >= -40 && minX <= width + 40) {
+            drawStructureLine(from, to);
+          }
+        }
+
+        points.forEach((point) => {
+          if (point.x >= -20 && point.x <= width + 20 && point.y >= -20 && point.y <= height + 20) {
+            drawPivot(point);
+          }
+        });
+      }
+
+      async function requestKlines(interval, options = {}) {
+        const params = new URLSearchParams({
+          symbol: SYMBOL,
+          interval,
+          limit: String(options.limit || HISTORY_LIMIT),
+        });
+
+        if (options.endTime) {
+          params.set("endTime", String(options.endTime));
+        }
+
+        const response = await fetch(`${REST_ENDPOINT}?${params.toString()}`, {
+          signal: options.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`History request failed: ${response.status}`);
+        }
+
+        return response.json();
+      }
+
+      async function fetchHistory(interval, currentRequestId) {
+        if (abortController) {
+          abortController.abort();
+        }
+
+        abortController = new AbortController();
+        const data = await requestKlines(interval, {
+          limit: HISTORY_LIMIT,
+          signal: abortController.signal,
+        });
+
+        if (currentRequestId !== requestId) return;
+
+        allCandles = data.map(mapRestCandle);
+        reachedHistoryStart = allCandles.length < HISTORY_LIMIT;
+        candleSeries.setData(allCandles);
+
+        if (allCandles.length > 0) {
+          updateLastPrice(allCandles[allCandles.length - 1].close);
+        }
+
+        chart.timeScale().fitContent();
+        scheduleHighLowMarkupUpdate();
+      }
+
+      async function loadMoreHistory() {
+        if (isLoadingMore || reachedHistoryStart || allCandles.length === 0) return;
+
+        const currentRequestId = requestId;
+        const oldestCandle = allCandles[0];
+        const endTime = oldestCandle.time * 1000 - 1;
+        const previousRange = chart.timeScale().getVisibleLogicalRange();
+
+        isLoadingMore = true;
+        setStatus("Loading history", "loading");
+
+        try {
+          const data = await requestKlines(activeInterval, {
+            limit: HISTORY_LIMIT,
+            endTime,
+          });
+
+          if (currentRequestId !== requestId) return;
+
+          const olderCandles = data.map(mapRestCandle);
+          const existingTimes = new Set(allCandles.map((candle) => candle.time));
+          const uniqueOlderCandles = olderCandles.filter((candle) => !existingTimes.has(candle.time));
+
+          if (uniqueOlderCandles.length === 0 || olderCandles.length < HISTORY_LIMIT) {
+            reachedHistoryStart = true;
+          }
+
+          if (uniqueOlderCandles.length > 0) {
+            allCandles = uniqueOlderCandles.concat(allCandles);
+            candleSeries.setData(allCandles);
+
+            if (previousRange) {
+              chart.timeScale().setVisibleLogicalRange({
+                from: previousRange.from + uniqueOlderCandles.length,
+                to: previousRange.to + uniqueOlderCandles.length,
+              });
+            }
+
+            scheduleHighLowMarkupUpdate();
+          }
+
+          restoreStreamStatus();
+        } catch (error) {
+          if (currentRequestId !== requestId) return;
+          setStatus("History error", "error");
+          console.error(error);
+        } finally {
+          if (currentRequestId === requestId) {
+            isLoadingMore = false;
+          }
+        }
+      }
+
+      function handleVisibleRangeChange(range) {
+        if (!range || allCandles.length === 0) return;
+
+        if (range.from < LOAD_MORE_THRESHOLD) {
+          loadMoreHistory();
+        }
+
+        scheduleHighLowMarkupUpdate();
+      }
+
+      function syncStoredCandle(candle) {
+        if (allCandles.length === 0) {
+          allCandles = [candle];
+          return;
+        }
+
+        const lastIndex = allCandles.length - 1;
+        const lastCandle = allCandles[lastIndex];
+
+        if (candle.time === lastCandle.time) {
+          allCandles[lastIndex] = candle;
+        } else if (candle.time > lastCandle.time) {
+          allCandles.push(candle);
+        }
+      }
+
+      function restoreStreamStatus() {
+        if (isSocketConnected) {
+          setStatus(`Live ${activeInterval}`, "connected");
+        } else {
+          setStatus("Connecting", "loading");
+        }
+      }
+
+      function closeSocket() {
+        intentionalSocketClose = true;
+        isSocketConnected = false;
+
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+
+        if (socket) {
+          socket.close(1000, "Switching stream");
+          socket = null;
+        }
+      }
+
+      function openSocket(interval, currentRequestId) {
+        const streamName = `${STREAM_SYMBOL}@kline_${interval}`;
+        intentionalSocketClose = false;
+        socket = new WebSocket(`${WS_ENDPOINT}/${streamName}`);
+
+        socket.addEventListener("open", () => {
+          if (currentRequestId !== requestId) return;
+          isSocketConnected = true;
+          setStatus(`Live ${interval}`, "connected");
+        });
+
+        socket.addEventListener("message", (event) => {
+          if (currentRequestId !== requestId) return;
+
+          try {
+            const payload = JSON.parse(event.data);
+            if (!payload.k) return;
+
+            const candle = mapSocketCandle(payload.k);
+            syncStoredCandle(candle);
+            candleSeries.update(candle);
+            scheduleHighLowMarkupUpdate();
+            updateLastPrice(candle.close);
+          } catch (error) {
+            setStatus("Stream parse error", "error");
+            console.error(error);
+          }
+        });
+
+        socket.addEventListener("close", () => {
+          isSocketConnected = false;
+          if (currentRequestId !== requestId || intentionalSocketClose) return;
+
+          setStatus("Reconnecting", "loading");
+          reconnectTimer = window.setTimeout(() => {
+            if (currentRequestId === requestId) {
+              openSocket(interval, currentRequestId);
+            }
+          }, 1500);
+        });
+
+        socket.addEventListener("error", () => {
+          if (currentRequestId !== requestId) return;
+          isSocketConnected = false;
+          setStatus("Stream error", "error");
+        });
+      }
+
+      async function loadInterval(interval) {
+        if (!INTERVALS.includes(interval)) return;
+
+        const currentRequestId = ++requestId;
+        activeInterval = interval;
+        allCandles = [];
+        isLoadingMore = false;
+        reachedHistoryStart = false;
+        isSocketConnected = false;
+        lastClose = null;
+        setActiveButton(interval);
+        setLoading(true);
+        setStatus("Loading", "loading");
+        closeSocket();
+        candleSeries.setData([]);
+        clearHighLowMarkup();
+
+        try {
+          await fetchHistory(interval, currentRequestId);
+          if (currentRequestId !== requestId) return;
+
+          setLoading(false);
+          setStatus("Connecting", "loading");
+          openSocket(interval, currentRequestId);
+        } catch (error) {
+          if (error.name === "AbortError") return;
+          if (currentRequestId !== requestId) return;
+
+          setLoading(false);
+          setStatus("Load error", "error");
+          console.error(error);
+        }
+      }
+
+      function resizeChart() {
+        const toolbarHeight = toolbarElement.offsetHeight;
+        chart.resize(window.innerWidth, Math.max(0, window.innerHeight - toolbarHeight));
+        resizeStructureOverlay();
+        scheduleHighLowMarkupUpdate();
+      }
+
+      timeframeButtons.forEach((button) => {
+        button.addEventListener("click", () => {
+          const interval = button.dataset.interval;
+          if (interval !== activeInterval) {
+            loadInterval(interval);
+          }
+        });
+      });
+
+      window.addEventListener("resize", resizeChart);
+      window.addEventListener("beforeunload", closeSocket);
+
+      createChartInstance();
+      resizeChart();
+      loadInterval(DEFAULT_INTERVAL);
+    })();
+  </script>
+</body>
+</html>
